@@ -1,0 +1,6 @@
+# Galactic coordinates of Galactic Centre Radio Transients (GCRTs)
+# Columns: l (deg)   b (deg)
+358.891099  -0.540956
+  0.901291   0.408664
+358.665258   0.083488
+356.080000  -0.040000
