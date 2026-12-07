@@ -25,16 +25,14 @@ pip install -r requirements.txt
 ### Quick start
 
 ```bash
-# Minimal — demo points, no background
-python mw_hammer.py
+# Recommended: everything in a YAML config file
+python mw_hammer.py --config examples/lpt_plot.yaml
 
-# LPTs + binary LPTs + GCRTs over a Gaia all-sky map
-python mw_hammer.py \
-  --coords      examples/lpts.txt        --coords-color blue  --coords-label "LPTs" \
-  --subpop1     examples/binary_lpts.txt --subpop1-color green --subpop1-label "LPTs (Binary)" \
-  --subpop2     examples/gcrts.txt       --subpop2-color purple --subpop2-size 80 --subpop2-label "GCRTs" \
-  --background  gaia_mw_hammer_nobackground.png \
-  --output      lpt_skymap.pdf --dpi 300
+# Override individual fields on the fly (config takes effect first, then flags)
+python mw_hammer.py --config examples/lpt_plot.yaml --output draft.png --dpi 100
+
+# No config — pass everything inline, or omit coords entirely for demo points
+python mw_hammer.py --coords examples/lpts.txt --background gaia.png --output out.pdf
 ```
 
 ### Coordinate files
@@ -54,15 +52,44 @@ Alternatively, pass coordinates **inline** using space-separated `l,b` pairs:
 --coords "332.46,-2.60 22.15,-2.06 24.55,-1.06"
 ```
 
-### All options
+### Config file (YAML)
+
+Copy `examples/lpt_plot.yaml` and edit to taste.
+All keys match the CLI flags below (hyphens or underscores both work).
+File paths in the YAML are resolved relative to the YAML file itself.
+
+```yaml
+output: lpt_skymap.pdf
+dpi: 300
+background: ../gaia_mw_hammer_nobackground.png
+
+coords: lpts.txt
+coords-label: "LPTs"
+coords-color: blue
+coords-size: 60
+
+subpop1: binary_lpts.txt
+subpop1-label: "LPTs (Binary)"
+subpop1-color: green
+subpop1-size: 80
+
+subpop2: gcrts.txt
+subpop2-label: "GCRTs"
+subpop2-color: purple
+subpop2-size: 80
+
+# comparison: "340.999868,-11.154955"
+# comparison-label: "ASKAP J1745"
+```
+
+### All options (CLI flags override the config)
 
 ```
+  --config FILE.yaml          Load options from a YAML file
+
 Populations:
   --coords FILE_OR_PAIRS      Main population
-  --coords-color COLOR        (default: red)
-  --coords-size PT            Marker size (default: 50)
-  --coords-alpha 0-1          (default: 0.8)
-  --coords-label LABEL        Legend label (default: Sources)
+  --coords-color / -size / -alpha / -label
 
   --subpop1 FILE_OR_PAIRS     Sub-population 1
   --subpop1-color / -size / -alpha / -label
@@ -70,14 +97,13 @@ Populations:
   --subpop2 FILE_OR_PAIRS     Sub-population 2
   --subpop2-color / -size / -alpha / -label
 
-  --comparison l,b            Single highlight point (star marker)
+  --comparison l,b            Single highlight point (star marker), e.g. "340.99,-11.15"
   --comparison-color / -size / -alpha / -label
 
 Style:
   --background IMAGE          PNG all-sky background image
   --no-grid                   Hide the 30° graticule
-  --grid-color COLOR          (default: white)
-  --grid-alpha 0-1            (default: 0.3)
+  --grid-color / --grid-alpha
   --figsize W,H               Figure size in inches (default: 12,6)
 
 Output:

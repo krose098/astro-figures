@@ -8,29 +8,28 @@ the Galactic centre.
 
 Usage
 -----
-  python mw_hammer.py --coords lpts.txt \
-      --subpop1 binaries.txt --subpop1-color green --subpop1-label "Binaries" \
-      --subpop2 gcrts.txt    --subpop2-color purple --subpop2-label "GCRTs" \
-      --background gaia_mw.png \
-      --output lpt_skymap.pdf --dpi 300
+  # Recommended: everything in a YAML config file
+  python mw_hammer.py --config my_plot.yaml
 
-Coordinate files
-----------------
-Plain text, one source per line, two whitespace-separated columns:
-    <galactic longitude l, deg>  <galactic latitude b, deg>
+  # Override individual fields on the fly
+  python mw_hammer.py --config my_plot.yaml --output new_name.pdf --dpi 300
 
-Coordinates can also be supplied inline:
-    --coords "332.46,-2.60 22.15,-2.06 24.55,-1.06"
-using space-separated l,b pairs.
+  # No config at all (all flags inline, or demo points if coords omitted)
+  python mw_hammer.py --coords lpts.txt --background gaia.png --output out.pdf
+
+Config file format (YAML)
+-------------------------
+See examples/lpt_plot.yaml for a fully annotated template.
 """
 
 import argparse
 import sys
+from pathlib import Path
+
 import numpy as np
 import matplotlib
-matplotlib.use("Agg")          # non-interactive backend; switched later if showing
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-from pathlib import Path
 
 try:
     from PIL import Image
@@ -38,23 +37,22 @@ try:
 except ImportError:
     HAS_PIL = False
 
+try:
+    import yaml
+    HAS_YAML = True
+except ImportError:
+    HAS_YAML = False
+
 
 # ---------------------------------------------------------------------------
 # Projection helpers
 # ---------------------------------------------------------------------------
 
 def galactic_to_hammer(l, b):
-    """Convert galactic (l, b) in degrees to Hammer projection (x, y).
-
-    The Galactic centre (l = 0°) is placed at the plot centre.
-    l increases to the *left* (east Galactic direction convention).
-    """
+    """Convert galactic (l, b) in degrees to Hammer projection (x, y)."""
     l_rad = np.radians(np.asarray(l, dtype=float))
     b_rad = np.radians(np.asarray(b, dtype=float))
-
-    # Remap so l = 0 → centred; l ∈ (0, 180] → negative x; l ∈ (180, 360) → positive x
     l_centred = np.where(l_rad <= np.pi, -l_rad, 2 * np.pi - l_rad)
-
     denom = np.sqrt(1 + np.cos(b_rad) * np.cos(l_centred / 2))
     x = 2 * np.sqrt(2) * np.cos(b_rad) * np.sin(l_centred / 2) / denom
     y = np.sqrt(2) * np.sin(b_rad) / denom
@@ -62,14 +60,11 @@ def galactic_to_hammer(l, b):
 
 
 def _grid_lines():
-    """Generate (x, y) arrays for a 30-degree graticule."""
     xs, ys = [], []
-    # Meridians
     for l in range(0, 360, 30):
         b_arr = np.linspace(-90, 90, 200)
         x, y = galactic_to_hammer(np.full_like(b_arr, l), b_arr)
         xs.append(x); ys.append(y)
-    # Parallels
     for b in range(-60, 90, 30):
         l_arr = np.linspace(0, 360, 400)
         x, y = galactic_to_hammer(l_arr, np.full_like(l_arr, b))
@@ -85,47 +80,17 @@ def plot_hammer_projection(
     coordinates=None,
     background_image=None,
     figsize=(12, 6),
-    # Main population
     point_size=50, point_color="red", point_alpha=0.8, point_label="Sources",
-    # Sub-population 1
     subpop1_coords=None, subpop1_size=50, subpop1_color="blue",
     subpop1_alpha=0.7, subpop1_label="Subpop 1",
-    # Sub-population 2
     subpop2_coords=None, subpop2_size=50, subpop2_color="green",
     subpop2_alpha=0.7, subpop2_label="Subpop 2",
-    # Comparison / highlight point
     comparison_coord=None, comparison_size=120,
     comparison_color="yellow", comparison_alpha=0.9, comparison_label="Comparison",
-    # Grid
     show_grid=True, grid_alpha=0.3, grid_color="white",
-    # Output
     save_file=None, dpi=150, show=True,
 ):
-    """Create a Hammer-projection all-sky map of Galactic coordinates.
-
-    Parameters
-    ----------
-    coordinates : array-like of (l, b) pairs or None
-        Main population.  Defaults to canonical test points when *None*.
-    background_image : str or Path, optional
-        Path to a PNG/FITS image that fills the projection oval.
-    figsize, dpi : figure dimensions and resolution.
-    point_* : styling for the main population scatter.
-    subpop1_* / subpop2_* : optional second / third population.
-    comparison_coord : (l, b) tuple, optional
-        Single highlighted source (plotted as a star marker).
-    show_grid : bool
-        Draw the 30° graticule.
-    save_file : str or Path, optional
-        Write the figure to this path.
-    show : bool
-        Call ``plt.show()`` (useful when running interactively).
-
-    Returns
-    -------
-    fig, ax : matplotlib Figure and Axes
-    """
-    # Defaults for demo -------------------------------------------------------
+    """Create a Hammer-projection all-sky map of Galactic coordinates."""
     if coordinates is None:
         coordinates = [(0, 0), (180, 0), (90, 0), (270, 0), (0, 90), (0, -90)]
         print("No coordinates supplied — showing demo points.")
@@ -138,7 +103,6 @@ def plot_hammer_projection(
     sub1_arr   = _to_array(subpop1_coords) if subpop1_coords else None
     sub2_arr   = _to_array(subpop2_coords) if subpop2_coords else None
 
-    # Figure ------------------------------------------------------------------
     fig, ax = plt.subplots(figsize=figsize, facecolor="black", dpi=dpi)
     ax.set_facecolor("black")
 
@@ -146,7 +110,6 @@ def plot_hammer_projection(
     ax.set_xlim(-x_lim, x_lim)
     ax.set_ylim(-y_lim, y_lim)
 
-    # Background image --------------------------------------------------------
     if background_image:
         if not HAS_PIL:
             print("Warning: Pillow not installed — background image skipped.")
@@ -158,32 +121,27 @@ def plot_hammer_projection(
             except Exception as exc:
                 print(f"Warning: could not load background image: {exc}")
 
-    # Grid --------------------------------------------------------------------
     if show_grid:
         gx, gy = _grid_lines()
         for xg, yg in zip(gx, gy):
             ax.plot(xg, yg, color=grid_color, alpha=grid_alpha,
                     linewidth=0.5, zorder=1)
 
-    # Main population ---------------------------------------------------------
     if coords_arr is not None:
         x, y = galactic_to_hammer(coords_arr[:, 0], coords_arr[:, 1])
         ax.scatter(x, y, s=point_size, c=point_color, alpha=point_alpha,
                    edgecolors="white", linewidth=0.5, zorder=10, label=point_label)
 
-    # Sub-population 1 --------------------------------------------------------
     if sub1_arr is not None:
         x, y = galactic_to_hammer(sub1_arr[:, 0], sub1_arr[:, 1])
         ax.scatter(x, y, s=subpop1_size, c=subpop1_color, alpha=subpop1_alpha,
                    edgecolors="white", linewidth=0.5, zorder=10, label=subpop1_label)
 
-    # Sub-population 2 --------------------------------------------------------
     if sub2_arr is not None:
         x, y = galactic_to_hammer(sub2_arr[:, 0], sub2_arr[:, 1])
         ax.scatter(x, y, s=subpop2_size, c=subpop2_color, alpha=subpop2_alpha,
                    edgecolors="white", linewidth=0.5, zorder=10, label=subpop2_label)
 
-    # Comparison point --------------------------------------------------------
     if comparison_coord is not None:
         xc, yc = galactic_to_hammer([comparison_coord[0]], [comparison_coord[1]])
         ax.scatter(xc, yc, s=comparison_size, c=comparison_color,
@@ -194,7 +152,6 @@ def plot_hammer_projection(
                              alpha=0.6, zorder=20)
         ax.add_patch(circle)
 
-    # Graticule labels --------------------------------------------------------
     if show_grid:
         for l in range(0, 360, 60):
             xl, yl = galactic_to_hammer([l], [0])
@@ -205,7 +162,6 @@ def plot_hammer_projection(
             ax.text(xl[0] + 0.1, yl[0], f"{b:+d}°",
                     ha="left", va="center", color="white", fontsize=10)
 
-    # Axes cosmetics ----------------------------------------------------------
     ax.set_xticks([]); ax.set_yticks([])
     ax.text(0, -y_lim - 0.2, "Galactic Longitude",
             ha="center", va="top", color="white", fontsize=16)
@@ -213,7 +169,6 @@ def plot_hammer_projection(
             ha="center", va="center", color="white", fontsize=16, rotation=90)
     ax.set_aspect("equal")
 
-    # Legend ------------------------------------------------------------------
     handles, labels = ax.get_legend_handles_labels()
     if handles:
         ax.legend(handles, labels, loc="upper right",
@@ -239,7 +194,6 @@ def plot_hammer_projection(
 # ---------------------------------------------------------------------------
 
 def _parse_coord_file(path):
-    """Load an (l, b) coordinate file — two whitespace-separated columns."""
     data = np.loadtxt(path)
     if data.ndim == 1:
         data = data.reshape(1, -1)
@@ -249,10 +203,7 @@ def _parse_coord_file(path):
 
 
 def _parse_inline_coords(text):
-    """Parse inline coordinate string: space-separated 'l,b' pairs.
-
-    Example: "332.46,-2.60 22.15,-2.06"
-    """
+    """Parse inline 'l,b l,b …' string into a list of (l, b) tuples."""
     pairs = []
     for tok in text.strip().split():
         parts = tok.split(",")
@@ -262,15 +213,91 @@ def _parse_inline_coords(text):
     return pairs
 
 
-def _load_coords(arg):
-    """Accept either a file path or an inline string of 'l,b' pairs."""
+def _load_coords(arg, config_dir=None):
+    """Accept a file path (absolute, or relative to config_dir) or inline pairs."""
     if arg is None:
         return None
     p = Path(arg)
+    # Resolve relative paths relative to the config file's directory
+    if not p.is_absolute() and config_dir:
+        p = config_dir / p
     if p.exists():
         return _parse_coord_file(p)
-    # Try inline format
     return _parse_inline_coords(arg)
+
+
+# ---------------------------------------------------------------------------
+# YAML config loading
+# ---------------------------------------------------------------------------
+
+# Default values for every option — used as the base layer before YAML / CLI.
+_DEFAULTS = dict(
+    background=None,
+    figsize="12,6",
+    dpi=150,
+    output=None,
+    show=False,
+    no_grid=False,
+    grid_color="white",
+    grid_alpha=0.3,
+    coords=None,
+    coords_color="red",
+    coords_size=50,
+    coords_alpha=0.8,
+    coords_label="Sources",
+    subpop1=None,
+    subpop1_color="blue",
+    subpop1_size=50,
+    subpop1_alpha=0.7,
+    subpop1_label="Subpop 1",
+    subpop2=None,
+    subpop2_color="green",
+    subpop2_size=50,
+    subpop2_alpha=0.7,
+    subpop2_label="Subpop 2",
+    comparison=None,
+    comparison_color="yellow",
+    comparison_size=120,
+    comparison_alpha=0.9,
+    comparison_label="Comparison",
+)
+
+
+def _load_yaml(path):
+    """Return a flat dict from a YAML config file, normalising key separators."""
+    if not HAS_YAML:
+        sys.exit("Error: PyYAML is required to use --config. Install with: pip install pyyaml")
+    with open(path) as fh:
+        raw = yaml.safe_load(fh) or {}
+    # Normalise hyphens → underscores so both styles work in YAML
+    return {k.replace("-", "_"): v for k, v in raw.items()}
+
+
+def _merge_config(cli_args, config_path=None):
+    """Merge defaults ← YAML ← CLI flags into a single namespace dict.
+
+    CLI flags explicitly set by the user (not equal to argparse's default of
+    None) always win over YAML, which wins over built-in defaults.
+    """
+    merged = dict(_DEFAULTS)
+
+    config_dir = None
+    if config_path:
+        config_dir = Path(config_path).resolve().parent
+        yaml_vals = _load_yaml(config_path)
+        merged.update(yaml_vals)
+
+    # Apply CLI overrides — only where the user actually passed a value
+    # (argparse leaves unset flags as None; we skip those)
+    cli_dict = vars(cli_args)
+    for key, val in cli_dict.items():
+        if key == "config":
+            continue
+        if val is not None:
+            merged[key] = val
+
+    merged["_config_dir"] = config_dir
+    return merged
 
 
 # ---------------------------------------------------------------------------
@@ -284,55 +311,45 @@ def _build_parser():
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
 
-    # Populations
-    pop = p.add_argument_group("Populations")
-    pop.add_argument("--coords",    metavar="FILE_OR_PAIRS",
-                     help="Main population: coordinate file or inline 'l,b' pairs")
-    pop.add_argument("--coords-color",  default="red",   metavar="COLOR")
-    pop.add_argument("--coords-size",   default=50,  type=float, metavar="PT")
-    pop.add_argument("--coords-alpha",  default=0.8, type=float, metavar="0-1")
-    pop.add_argument("--coords-label",  default="Sources", metavar="LABEL")
+    p.add_argument("--config", metavar="FILE.yaml",
+                   help="YAML config file (all options below can live here)")
 
-    pop.add_argument("--subpop1",   metavar="FILE_OR_PAIRS",
-                     help="Sub-population 1 coordinate file or inline pairs")
-    pop.add_argument("--subpop1-color",  default="blue",  metavar="COLOR")
-    pop.add_argument("--subpop1-size",   default=50,  type=float, metavar="PT")
-    pop.add_argument("--subpop1-alpha",  default=0.7, type=float, metavar="0-1")
-    pop.add_argument("--subpop1-label",  default="Subpop 1", metavar="LABEL")
+    pop = p.add_argument_group("Populations (override config)")
+    pop.add_argument("--coords",    metavar="FILE_OR_PAIRS")
+    pop.add_argument("--coords-color",  metavar="COLOR")
+    pop.add_argument("--coords-size",   type=float, metavar="PT")
+    pop.add_argument("--coords-alpha",  type=float, metavar="0-1")
+    pop.add_argument("--coords-label",  metavar="LABEL")
 
-    pop.add_argument("--subpop2",   metavar="FILE_OR_PAIRS",
-                     help="Sub-population 2 coordinate file or inline pairs")
-    pop.add_argument("--subpop2-color",  default="green", metavar="COLOR")
-    pop.add_argument("--subpop2-size",   default=50,  type=float, metavar="PT")
-    pop.add_argument("--subpop2-alpha",  default=0.7, type=float, metavar="0-1")
-    pop.add_argument("--subpop2-label",  default="Subpop 2", metavar="LABEL")
+    pop.add_argument("--subpop1",   metavar="FILE_OR_PAIRS")
+    pop.add_argument("--subpop1-color",  metavar="COLOR")
+    pop.add_argument("--subpop1-size",   type=float, metavar="PT")
+    pop.add_argument("--subpop1-alpha",  type=float, metavar="0-1")
+    pop.add_argument("--subpop1-label",  metavar="LABEL")
 
-    pop.add_argument("--comparison",  metavar="l,b",
-                     help="Single highlight point as 'l,b' e.g. '340.99,-11.15'")
-    pop.add_argument("--comparison-color",  default="yellow", metavar="COLOR")
-    pop.add_argument("--comparison-size",   default=120, type=float, metavar="PT")
-    pop.add_argument("--comparison-alpha",  default=0.9, type=float, metavar="0-1")
-    pop.add_argument("--comparison-label",  default="Comparison", metavar="LABEL")
+    pop.add_argument("--subpop2",   metavar="FILE_OR_PAIRS")
+    pop.add_argument("--subpop2-color",  metavar="COLOR")
+    pop.add_argument("--subpop2-size",   type=float, metavar="PT")
+    pop.add_argument("--subpop2-alpha",  type=float, metavar="0-1")
+    pop.add_argument("--subpop2-label",  metavar="LABEL")
 
-    # Style
-    style = p.add_argument_group("Style")
-    style.add_argument("--background", metavar="IMAGE",
-                       help="Path to a PNG all-sky background image")
-    style.add_argument("--no-grid", action="store_true",
-                       help="Hide the 30° graticule")
-    style.add_argument("--grid-color",  default="white", metavar="COLOR")
-    style.add_argument("--grid-alpha",  default=0.3, type=float, metavar="0-1")
-    style.add_argument("--figsize",     default="12,6", metavar="W,H",
-                       help="Figure size in inches (default: 12,6)")
+    pop.add_argument("--comparison",  metavar="l,b")
+    pop.add_argument("--comparison-color",  metavar="COLOR")
+    pop.add_argument("--comparison-size",   type=float, metavar="PT")
+    pop.add_argument("--comparison-alpha",  type=float, metavar="0-1")
+    pop.add_argument("--comparison-label",  metavar="LABEL")
 
-    # Output
-    out = p.add_argument_group("Output")
-    out.add_argument("--output", "-o", metavar="FILE",
-                     help="Save figure to this path (pdf/png/svg/…)")
-    out.add_argument("--dpi", default=150, type=int,
-                     help="Resolution (default: 150)")
-    out.add_argument("--show", action="store_true",
-                     help="Display the figure interactively")
+    style = p.add_argument_group("Style (override config)")
+    style.add_argument("--background", metavar="IMAGE")
+    style.add_argument("--no-grid", action="store_true", default=None)
+    style.add_argument("--grid-color",  metavar="COLOR")
+    style.add_argument("--grid-alpha",  type=float, metavar="0-1")
+    style.add_argument("--figsize",     metavar="W,H")
+
+    out = p.add_argument_group("Output (override config)")
+    out.add_argument("--output", "-o", metavar="FILE")
+    out.add_argument("--dpi", type=int)
+    out.add_argument("--show", action="store_true", default=None)
 
     return p
 
@@ -341,53 +358,55 @@ def main(argv=None):
     parser = _build_parser()
     args = parser.parse_args(argv)
 
+    cfg = _merge_config(args, config_path=args.config)
+    config_dir = cfg.pop("_config_dir", None)
+
     # Parse figsize
     try:
-        fw, fh = [float(v) for v in args.figsize.split(",")]
+        fw, fh = [float(v) for v in str(cfg["figsize"]).split(",")]
     except Exception:
-        parser.error("--figsize must be two comma-separated numbers, e.g. 12,6")
+        parser.error("figsize must be two comma-separated numbers, e.g. 12,6")
 
     # Parse comparison coord
     comp = None
-    if args.comparison:
-        parts = args.comparison.split(",")
+    if cfg.get("comparison"):
+        parts = str(cfg["comparison"]).split(",")
         if len(parts) != 2:
-            parser.error("--comparison must be 'l,b', e.g. '340.99,-11.15'")
+            parser.error("comparison must be 'l,b', e.g. '340.99,-11.15'")
         comp = (float(parts[0]), float(parts[1]))
 
-    # Switch to interactive backend only when --show is requested
-    if args.show:
+    if cfg.get("show"):
         matplotlib.use("TkAgg")
 
     plot_hammer_projection(
-        coordinates=_load_coords(args.coords),
-        background_image=args.background,
+        coordinates=_load_coords(cfg.get("coords"), config_dir),
+        background_image=cfg.get("background"),
         figsize=(fw, fh),
-        point_color=args.coords_color,
-        point_size=args.coords_size,
-        point_alpha=args.coords_alpha,
-        point_label=args.coords_label,
-        subpop1_coords=_load_coords(args.subpop1),
-        subpop1_color=args.subpop1_color,
-        subpop1_size=args.subpop1_size,
-        subpop1_alpha=args.subpop1_alpha,
-        subpop1_label=args.subpop1_label,
-        subpop2_coords=_load_coords(args.subpop2),
-        subpop2_color=args.subpop2_color,
-        subpop2_size=args.subpop2_size,
-        subpop2_alpha=args.subpop2_alpha,
-        subpop2_label=args.subpop2_label,
+        point_color=cfg["coords_color"],
+        point_size=float(cfg["coords_size"]),
+        point_alpha=float(cfg["coords_alpha"]),
+        point_label=cfg["coords_label"],
+        subpop1_coords=_load_coords(cfg.get("subpop1"), config_dir),
+        subpop1_color=cfg["subpop1_color"],
+        subpop1_size=float(cfg["subpop1_size"]),
+        subpop1_alpha=float(cfg["subpop1_alpha"]),
+        subpop1_label=cfg["subpop1_label"],
+        subpop2_coords=_load_coords(cfg.get("subpop2"), config_dir),
+        subpop2_color=cfg["subpop2_color"],
+        subpop2_size=float(cfg["subpop2_size"]),
+        subpop2_alpha=float(cfg["subpop2_alpha"]),
+        subpop2_label=cfg["subpop2_label"],
         comparison_coord=comp,
-        comparison_color=args.comparison_color,
-        comparison_size=args.comparison_size,
-        comparison_alpha=args.comparison_alpha,
-        comparison_label=args.comparison_label,
-        show_grid=not args.no_grid,
-        grid_color=args.grid_color,
-        grid_alpha=args.grid_alpha,
-        save_file=args.output,
-        dpi=args.dpi,
-        show=args.show,
+        comparison_color=cfg["comparison_color"],
+        comparison_size=float(cfg["comparison_size"]),
+        comparison_alpha=float(cfg["comparison_alpha"]),
+        comparison_label=cfg["comparison_label"],
+        show_grid=not cfg["no_grid"],
+        grid_color=cfg["grid_color"],
+        grid_alpha=float(cfg["grid_alpha"]),
+        save_file=cfg.get("output"),
+        dpi=int(cfg["dpi"]),
+        show=bool(cfg.get("show")),
     )
 
 

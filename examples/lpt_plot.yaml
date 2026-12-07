@@ -1,0 +1,44 @@
+# mw_hammer.py config — LPT sky map
+# Run with: python mw_hammer.py --config examples/lpt_plot.yaml
+#
+# All file paths are relative to this YAML file's directory unless absolute.
+# Any key can be overridden on the command line, e.g. --output draft.png --dpi 100
+
+# --- Output ------------------------------------------------------------------
+output: lpt_skymap.pdf
+dpi: 300
+# figsize: "12,6"   # width,height in inches
+
+# --- Background image --------------------------------------------------------
+background: ../gaia_mw_hammer_nobackground.png
+
+# --- Main population ---------------------------------------------------------
+coords: lpts.txt
+coords-label: "LPTs"
+coords-color: blue
+coords-size: 60
+# coords-alpha: 0.8
+
+# --- Sub-population 1 --------------------------------------------------------
+subpop1: binary_lpts.txt
+subpop1-label: "LPTs (Binary)"
+subpop1-color: green
+subpop1-size: 80
+# subpop1-alpha: 0.7
+
+# --- Sub-population 2 --------------------------------------------------------
+subpop2: gcrts.txt
+subpop2-label: "GCRTs"
+subpop2-color: purple
+subpop2-size: 80
+# subpop2-alpha: 0.7
+
+# --- Single highlight point (star marker) ------------------------------------
+# comparison: "340.999868,-11.154955"
+# comparison-label: "ASKAP J1745"
+# comparison-color: yellow
+
+# --- Grid --------------------------------------------------------------------
+# no-grid: true
+# grid-color: white
+# grid-alpha: 0.3
