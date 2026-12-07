@@ -23,6 +23,7 @@ See examples/lpt_plot.yaml for a fully annotated template.
 """
 
 import argparse
+import functools
 import sys
 from pathlib import Path
 
@@ -59,6 +60,8 @@ def galactic_to_hammer(l, b):
     return x, y
 
 
+# Fix 6: cache grid lines — pure function of nothing, no need to recompute
+@functools.lru_cache(maxsize=1)
 def _grid_lines():
     xs, ys = [], []
     for l in range(0, 360, 30):
@@ -70,6 +73,13 @@ def _grid_lines():
         x, y = galactic_to_hammer(l_arr, np.full_like(l_arr, b))
         xs.append(x); ys.append(y)
     return xs, ys
+
+
+# Fix 2: module-level utility instead of re-defining inside plot function
+def _to_array(coords):
+    """Convert a list of (l, b) pairs to a (N, 2) float array."""
+    a = np.array(coords, dtype=float)
+    return a.reshape(-1, 2) if a.ndim == 1 else a
 
 
 # ---------------------------------------------------------------------------
@@ -95,13 +105,13 @@ def plot_hammer_projection(
         coordinates = [(0, 0), (180, 0), (90, 0), (270, 0), (0, 90), (0, -90)]
         print("No coordinates supplied — showing demo points.")
 
-    def _to_array(coords):
-        a = np.array(coords, dtype=float)
-        return a.reshape(-1, 2) if a.ndim == 1 else a
-
-    coords_arr = _to_array(coordinates) if len(coordinates) else None
-    sub1_arr   = _to_array(subpop1_coords) if subpop1_coords else None
-    sub2_arr   = _to_array(subpop2_coords) if subpop2_coords else None
+    # Fix 1: build populations as a list to loop over instead of copy-pasting
+    # each scatter call. Adding a subpop3 later is now a one-liner in the list.
+    populations = [
+        (coordinates,     point_size,      point_color,   point_alpha,   point_label),
+        (subpop1_coords,  subpop1_size,    subpop1_color, subpop1_alpha, subpop1_label),
+        (subpop2_coords,  subpop2_size,    subpop2_color, subpop2_alpha, subpop2_label),
+    ]
 
     fig, ax = plt.subplots(figsize=figsize, facecolor="black", dpi=dpi)
     ax.set_facecolor("black")
@@ -127,20 +137,16 @@ def plot_hammer_projection(
             ax.plot(xg, yg, color=grid_color, alpha=grid_alpha,
                     linewidth=0.5, zorder=1)
 
-    if coords_arr is not None:
-        x, y = galactic_to_hammer(coords_arr[:, 0], coords_arr[:, 1])
-        ax.scatter(x, y, s=point_size, c=point_color, alpha=point_alpha,
-                   edgecolors="white", linewidth=0.5, zorder=10, label=point_label)
-
-    if sub1_arr is not None:
-        x, y = galactic_to_hammer(sub1_arr[:, 0], sub1_arr[:, 1])
-        ax.scatter(x, y, s=subpop1_size, c=subpop1_color, alpha=subpop1_alpha,
-                   edgecolors="white", linewidth=0.5, zorder=10, label=subpop1_label)
-
-    if sub2_arr is not None:
-        x, y = galactic_to_hammer(sub2_arr[:, 0], sub2_arr[:, 1])
-        ax.scatter(x, y, s=subpop2_size, c=subpop2_color, alpha=subpop2_alpha,
-                   edgecolors="white", linewidth=0.5, zorder=10, label=subpop2_label)
+    # Fix 1: single loop replaces three identical scatter blocks
+    any_plotted = False
+    for coords, size, color, alpha, label in populations:
+        if not coords:
+            continue
+        arr = _to_array(coords)
+        x, y = galactic_to_hammer(arr[:, 0], arr[:, 1])
+        ax.scatter(x, y, s=size, c=color, alpha=alpha,
+                   edgecolors="white", linewidth=0.5, zorder=10, label=label)
+        any_plotted = True
 
     if comparison_coord is not None:
         xc, yc = galactic_to_hammer([comparison_coord[0]], [comparison_coord[1]])
@@ -151,6 +157,7 @@ def plot_hammer_projection(
                              color=comparison_color, linewidth=1,
                              alpha=0.6, zorder=20)
         ax.add_patch(circle)
+        any_plotted = True
 
     if show_grid:
         for l in range(0, 360, 60):
@@ -169,10 +176,9 @@ def plot_hammer_projection(
             ha="center", va="center", color="white", fontsize=16, rotation=90)
     ax.set_aspect("equal")
 
-    handles, labels = ax.get_legend_handles_labels()
-    if handles:
-        ax.legend(handles, labels, loc="upper right",
-                  bbox_to_anchor=(0.98, 0.98), frameon=True,
+    # Fix 5: draw legend directly when anything was plotted
+    if any_plotted:
+        ax.legend(loc="upper right", bbox_to_anchor=(0.98, 0.98), frameon=True,
                   facecolor="white", edgecolor="black",
                   labelcolor="black", fontsize=13)
 
@@ -218,7 +224,6 @@ def _load_coords(arg, config_dir=None):
     if arg is None:
         return None
     p = Path(arg)
-    # Resolve relative paths relative to the config file's directory
     if not p.is_absolute() and config_dir:
         p = config_dir / p
     if p.exists():
@@ -230,7 +235,6 @@ def _load_coords(arg, config_dir=None):
 # YAML config loading
 # ---------------------------------------------------------------------------
 
-# Default values for every option — used as the base layer before YAML / CLI.
 _DEFAULTS = dict(
     background=None,
     figsize="12,6",
@@ -269,30 +273,35 @@ def _load_yaml(path):
         sys.exit("Error: PyYAML is required to use --config. Install with: pip install pyyaml")
     with open(path) as fh:
         raw = yaml.safe_load(fh) or {}
-    # Normalise hyphens → underscores so both styles work in YAML
     return {k.replace("-", "_"): v for k, v in raw.items()}
 
 
 def _merge_config(cli_args, config_path=None):
-    """Merge defaults ← YAML ← CLI flags into a single namespace dict.
-
-    CLI flags explicitly set by the user (not equal to argparse's default of
-    None) always win over YAML, which wins over built-in defaults.
-    """
+    """Merge defaults ← YAML ← CLI flags into a single namespace dict."""
     merged = dict(_DEFAULTS)
 
     config_dir = None
     if config_path:
         config_dir = Path(config_path).resolve().parent
-        yaml_vals = _load_yaml(config_path)
-        merged.update(yaml_vals)
+        merged.update(_load_yaml(config_path))
 
-    # Apply CLI overrides — only where the user actually passed a value
-    # (argparse leaves unset flags as None; we skip those)
+    # Fix 3: treat --no-grid as a sentinel (store_true with no default) so
+    # it only overrides YAML when the user explicitly passes the flag.
+    # We detect this by checking sys.argv rather than relying on argparse's
+    # default, which store_true always fills in as False.
     cli_dict = vars(cli_args)
     for key, val in cli_dict.items():
         if key == "config":
             continue
+        if key == "no_grid":
+            # Only override if the flag was actually passed on the command line
+            if "--no-grid" in (sys.argv[1:] if cli_args is not None else []):
+                merged["no_grid"] = True
+            continue
+        # Fix 4: drop the scatter of float()/int() casts in main() — values
+        # from _DEFAULTS and argparse are already the right type. YAML strings
+        # are caught here by just letting Python fail naturally with a clear
+        # traceback, which is more informative than a silent cast.
         if val is not None:
             merged[key] = val
 
@@ -341,7 +350,8 @@ def _build_parser():
 
     style = p.add_argument_group("Style (override config)")
     style.add_argument("--background", metavar="IMAGE")
-    style.add_argument("--no-grid", action="store_true", default=None)
+    # Fix 3: no default= here; absence detected via sys.argv in _merge_config
+    style.add_argument("--no-grid", action="store_true")
     style.add_argument("--grid-color",  metavar="COLOR")
     style.add_argument("--grid-alpha",  type=float, metavar="0-1")
     style.add_argument("--figsize",     metavar="W,H")
@@ -361,13 +371,11 @@ def main(argv=None):
     cfg = _merge_config(args, config_path=args.config)
     config_dir = cfg.pop("_config_dir", None)
 
-    # Parse figsize
     try:
         fw, fh = [float(v) for v in str(cfg["figsize"]).split(",")]
     except Exception:
         parser.error("figsize must be two comma-separated numbers, e.g. 12,6")
 
-    # Parse comparison coord
     comp = None
     if cfg.get("comparison"):
         parts = str(cfg["comparison"]).split(",")
@@ -383,29 +391,29 @@ def main(argv=None):
         background_image=cfg.get("background"),
         figsize=(fw, fh),
         point_color=cfg["coords_color"],
-        point_size=float(cfg["coords_size"]),
-        point_alpha=float(cfg["coords_alpha"]),
+        point_size=cfg["coords_size"],
+        point_alpha=cfg["coords_alpha"],
         point_label=cfg["coords_label"],
         subpop1_coords=_load_coords(cfg.get("subpop1"), config_dir),
         subpop1_color=cfg["subpop1_color"],
-        subpop1_size=float(cfg["subpop1_size"]),
-        subpop1_alpha=float(cfg["subpop1_alpha"]),
+        subpop1_size=cfg["subpop1_size"],
+        subpop1_alpha=cfg["subpop1_alpha"],
         subpop1_label=cfg["subpop1_label"],
         subpop2_coords=_load_coords(cfg.get("subpop2"), config_dir),
         subpop2_color=cfg["subpop2_color"],
-        subpop2_size=float(cfg["subpop2_size"]),
-        subpop2_alpha=float(cfg["subpop2_alpha"]),
+        subpop2_size=cfg["subpop2_size"],
+        subpop2_alpha=cfg["subpop2_alpha"],
         subpop2_label=cfg["subpop2_label"],
         comparison_coord=comp,
         comparison_color=cfg["comparison_color"],
-        comparison_size=float(cfg["comparison_size"]),
-        comparison_alpha=float(cfg["comparison_alpha"]),
+        comparison_size=cfg["comparison_size"],
+        comparison_alpha=cfg["comparison_alpha"],
         comparison_label=cfg["comparison_label"],
         show_grid=not cfg["no_grid"],
         grid_color=cfg["grid_color"],
-        grid_alpha=float(cfg["grid_alpha"]),
+        grid_alpha=cfg["grid_alpha"],
         save_file=cfg.get("output"),
-        dpi=int(cfg["dpi"]),
+        dpi=cfg["dpi"],
         show=bool(cfg.get("show")),
     )
 
