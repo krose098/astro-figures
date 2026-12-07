@@ -133,7 +133,7 @@ plot_hammer_projection(
 
 ### Background image
 
-A good free background is the [Gaia DR3 all-sky map](https://www.esa.int/ESA_Multimedia/Images/2022/06/Gaia_s_all-sky_view) from ESA.
+A good free background is the [Gaia EDR3 all-sky colour map in Hammer projection](https://sci.esa.int/web/gaia/-/the-colour-of-the-sky-from-gaia-s-early-data-release-3) from ESA (credit: ESA/Gaia/DPAC, CC BY-SA 3.0 IGO).
 Download the full-resolution version and pass it with `--background`.
 
 ---
